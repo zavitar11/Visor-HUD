@@ -1,0 +1,733 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Visor HUD con IA</title>
+<meta name="claude:search" content="Visor de cámara estilo HUD que identifica con IA lo que aparece en la imagen. Se apunta la cámara del teléfono o se toma una foto y cada objeto recibe un recuadro y una ficha con nombre, color, clase y estado. Interfaz oscura monoespaciada con acentos rojos, tipo escáner o realidad aumentada. También: detector de objetos, reconocimiento de imágenes, AR scanner.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{
+  /* Layout: una columna a pantalla completa. Cabecera de telemetría, escenario de cámara con fichas flotantes, panel inferior de dos columnas, barra de mandos. Un solo tema oscuro, por elección. */
+  color-scheme: dark;
+  --ink:#0a0c0e;
+  --panel:rgba(14,17,20,.84);
+  --line:#4d545c;
+  --text:#e9ecee;
+  --dim:#8d949c;
+  --alert:#ff4b3e;
+  --sky:#86bdea;
+  --font:"IBM Plex Mono",ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;background:var(--ink);color:var(--text);font-family:var(--font);
+  font-size:11px;letter-spacing:.06em;text-transform:uppercase;font-variant-numeric:tabular-nums;
+  -webkit-font-smoothing:antialiased;overscroll-behavior:none;-webkit-text-size-adjust:100%}
+button,input,select{font:inherit;letter-spacing:inherit;color:inherit}
+#app{height:100%;display:flex;flex-direction:column;overflow:hidden}
+
+/* Cabecera */
+.top{display:flex;justify-content:space-between;gap:12px;padding:calc(8px + env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) 8px max(16px,env(safe-area-inset-left));
+  border-bottom:1px solid #1d2227;background:var(--ink)}
+.top h1{margin:0 0 2px;font-size:13px;font-weight:600;letter-spacing:.08em;white-space:nowrap}
+.top .l,.top .r{display:flex;flex-direction:column;gap:2px;min-width:0}
+.top .l{flex:1}
+.top .l div{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.top .r{align-items:flex-end;text-align:right;white-space:nowrap}
+.dimtxt{color:var(--dim)}
+.rec{font-weight:600;font-size:12px;display:flex;align-items:center;gap:6px}
+.rec i{width:8px;height:8px;border-radius:50%;background:var(--dim);display:block}
+.rec.on i{background:var(--alert);animation:blink 1.2s steps(2) infinite}
+.flag{color:var(--alert);font-weight:600}
+@keyframes blink{50%{opacity:.25}}
+
+/* Escenario */
+#stage{position:relative;flex:1;min-height:0;background:#111417;overflow:hidden}
+#stage video,#stage #still{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:none;filter:saturate(.82) contrast(1.04)}
+#stage::after{content:"";position:absolute;inset:0;pointer-events:none;
+  background:linear-gradient(#0a0c0e 0,transparent 9%,transparent 90%,#0a0c0e 100%)}
+#fx{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:2}
+#cards{position:absolute;inset:0;pointer-events:none;z-index:3}
+.card{position:absolute;left:0;top:0;max-width:min(64vw,270px);background:var(--panel);border:1px solid var(--line);
+  padding:5px 8px 6px;font-size:10px;line-height:1.5;will-change:transform}
+.card h2{margin:0 0 2px;font-size:11px;font-weight:600;letter-spacing:.08em;overflow-wrap:anywhere}
+.card dl{margin:0;display:grid;grid-template-columns:auto 1fr;column-gap:12px}
+.card dt{color:var(--dim)}
+.card dd{margin:0;overflow-wrap:anywhere}
+.card.primary{border-color:var(--alert)}
+.card.primary h2{color:var(--alert)}
+.card.scene{border-color:var(--sky)}
+.card.scene h2{color:var(--sky)}
+.card .wait{color:var(--dim);animation:blink 1s steps(2) infinite}
+#toast{position:absolute;left:16px;right:16px;bottom:12px;z-index:5;background:var(--panel);border:1px solid var(--alert);
+  padding:8px 10px;text-transform:none;letter-spacing:.02em;font-size:12px;line-height:1.45;display:none}
+#busy{position:absolute;left:50%;top:14px;transform:translateX(-50%);z-index:5;background:var(--panel);border:1px solid var(--line);
+  padding:5px 10px;display:none;white-space:nowrap}
+#busy span{animation:blink 1s steps(2) infinite}
+
+/* Pantalla inicial */
+#start{position:absolute;inset:0;z-index:6;display:flex;flex-direction:column;justify-content:center;gap:14px;padding:24px;
+  background:
+    linear-gradient(rgba(10,12,14,.9),rgba(10,12,14,.9)),
+    repeating-linear-gradient(0deg,transparent 0 23px,#262c33 23px 24px),
+    repeating-linear-gradient(90deg,transparent 0 23px,#262c33 23px 24px)}
+#start .eyebrow{color:var(--alert);font-weight:600}
+#start h2{margin:0;font-size:24px;line-height:1.15;font-weight:600;letter-spacing:.04em;text-wrap:balance}
+#start p{margin:0;max-width:44ch;color:var(--dim);text-transform:none;letter-spacing:.01em;font-size:13px;line-height:1.5}
+.btns{display:flex;flex-wrap:wrap;gap:10px}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 16px;background:transparent;
+  border:1px solid var(--line);color:var(--text);font-weight:600;text-transform:uppercase;cursor:pointer;-webkit-tap-highlight-color:transparent;user-select:none}
+.btn.go{background:var(--alert);border-color:var(--alert);color:#140403}
+.btn:active{transform:translateY(1px)}
+.btn:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--sky);outline-offset:2px}
+.btn[disabled]{opacity:.4;cursor:default}
+.btn.sm{min-height:40px;padding:0 10px;font-size:10px}
+.btn.active{border-color:var(--alert);color:var(--alert)}
+
+/* Panel inferior */
+.deck{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:10px;padding:8px max(16px,env(safe-area-inset-right)) 6px max(16px,env(safe-area-inset-left));
+  border-top:1px solid #1d2227;background:var(--ink)}
+.pane{border:1px solid #2a3037;padding:6px 8px;min-width:0;height:118px;display:flex;flex-direction:column;gap:4px;overflow:hidden}
+.pane.main{border-color:var(--alert)}
+.pane header{display:flex;justify-content:space-between;gap:6px;font-weight:600}
+.pane.main header b{color:var(--alert)}
+.pane header span{color:var(--dim);font-weight:400;font-size:9px;white-space:nowrap}
+#pName{font-weight:600;font-size:12px;line-height:1.3;overflow-wrap:anywhere}
+.meter{display:flex;align-items:center;gap:8px}
+.meter div{flex:1;height:5px;border:1px solid var(--line)}
+.meter div i{display:block;height:100%;width:0;background:var(--alert);transition:width .25s}
+#pInfo{color:var(--dim);font-size:10px;line-height:1.4;overflow:hidden}
+#reads{flex:1;display:flex;gap:8px;overflow-x:auto;scroll-snap-type:x mandatory;min-width:0;scrollbar-width:none}
+#reads::-webkit-scrollbar{display:none}
+.read{flex:0 0 104px;scroll-snap-align:start;display:flex;flex-direction:column;gap:2px;font-size:9px;line-height:1.3;min-width:0}
+.read img,.read .ph{width:104px;height:44px;object-fit:cover;border:1px solid #2a3037;display:block}
+.read .ph{display:flex;align-items:center;justify-content:center;color:#59616a}
+.read b{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.read span{color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* Barra de mandos */
+.bar{display:flex;gap:8px;align-items:center;padding:4px max(16px,env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));background:var(--ink)}
+.bar .btn.go{flex:1}
+#status{padding:0 max(16px,env(safe-area-inset-right)) 4px max(16px,env(safe-area-inset-left));color:var(--dim);font-size:10px;display:flex;justify-content:space-between;gap:8px;background:var(--ink)}
+#status span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* Ajustes */
+#sheet{position:fixed;inset:0;z-index:20;background:rgba(5,6,7,.72);display:none;align-items:flex-end}
+#sheet.open{display:flex}
+#sheet form{width:100%;max-width:520px;margin:0 auto;background:#0f1215;border:1px solid var(--line);border-bottom:0;
+  padding:16px 16px calc(16px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:12px}
+#sheet h2{margin:0;font-size:13px}
+#sheet label{display:flex;flex-direction:column;gap:5px;color:var(--dim)}
+#sheet input,#sheet select{background:#0a0c0e;border:1px solid var(--line);min-height:44px;padding:0 10px;color:var(--text);text-transform:none;font-size:16px;border-radius:0;width:100%}
+#sheet p{margin:0;color:var(--dim);text-transform:none;letter-spacing:.01em;font-size:12px;line-height:1.5}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+@media (max-height:560px){.pane{height:92px}}
+</style>
+</head>
+<body>
+<div id="app">
+  <div class="top">
+    <div class="l">
+      <h1>Visor // Unidad <span id="unit">0000</span></h1>
+      <div><span id="date">----------</span> &nbsp;<span id="clock">--:--:--.-</span></div>
+      <div class="dimtxt" id="srcLine">Fuente // sin señal</div>
+      <div class="dimtxt" id="engLine">Motor // en espera</div>
+    </div>
+    <div class="r">
+      <div class="rec" id="rec"><i></i><span id="recTxt">En espera</span></div>
+      <div class="dimtxt">Obj <span id="cObj">00</span> &nbsp;Veh <span id="cVeh">00</span> &nbsp;Per <span id="cPer">00</span></div>
+      <div class="dimtxt">Identificados <span id="cId">00</span></div>
+      <div class="flag" id="flag"></div>
+    </div>
+  </div>
+
+  <main id="stage">
+    <video id="video" playsinline muted autoplay></video>
+    <canvas id="still"></canvas>
+    <canvas id="fx"></canvas>
+    <div id="cards"></div>
+    <div id="busy"><span>Analizando imagen…</span></div>
+    <div id="toast" role="status"></div>
+    <div id="start">
+      <div class="eyebrow">Visión asistida // IA</div>
+      <h2>Apunta la cámara y lee lo que hay delante</h2>
+      <p id="startMsg">Cada objeto recibe un recuadro y una ficha con lo que la IA reconoce: tipo, modelo, color y estado. No identifica personas ni lee matrículas.</p>
+      <div class="btns">
+        <button class="btn go" id="bLive" type="button">Iniciar cámara en vivo</button>
+        <label class="btn" for="shot" id="bShot">Tomar foto y analizar</label>
+      </div>
+    </div>
+  </main>
+
+  <div class="deck">
+    <section class="pane main" aria-label="Objetivo principal">
+      <header><b>Objetivo principal</b><span id="pState">Sin lectura</span></header>
+      <div id="pName">—</div>
+      <div class="meter"><div><i id="pBar"></i></div><span id="pConf">Conf —</span></div>
+      <div id="pInfo">Apunta a un objeto para fijarlo.</div>
+    </section>
+    <section class="pane" aria-label="Lecturas recientes">
+      <header><b>Lecturas recientes</b><span id="rCount">00</span></header>
+      <div id="reads" tabindex="0"></div>
+    </section>
+  </div>
+  <div id="status"><span id="stL">Detección // inactiva</span><span id="stR">IA // 0 consultas</span></div>
+  <div class="bar">
+    <button class="btn go" id="bScan" type="button" disabled>Escanear</button>
+    <label class="btn sm" for="shot">Foto</label>
+    <button class="btn sm" id="bFlip" type="button" disabled>Girar</button>
+    <button class="btn sm active" id="bAI" type="button" aria-pressed="true">IA sí</button>
+    <button class="btn sm" id="bSet" type="button">Ajustes</button>
+  </div>
+</div>
+
+<input type="file" id="shot" accept="image/*" capture="environment" hidden>
+
+<div id="sheet" role="dialog" aria-modal="true" aria-labelledby="shT">
+  <form id="setForm">
+    <h2 id="shT">Ajustes de IA</h2>
+    <p id="setNote"></p>
+    <label id="keyWrap" for="key">Clave de la API de Claude
+      <input id="key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="sk-ant-…">
+    </label>
+    <label for="speed">Nivel de análisis
+      <select id="speed">
+        <option value="fast">Rápido · Haiku 5.5</option>
+        <option value="mid">Equilibrado · Sonnet 5.5</option>
+        <option value="max">Máximo · Opus 5.5</option>
+      </select>
+    </label>
+    <div class="btns">
+      <button class="btn go" type="submit">Guardar</button>
+      <button class="btn" type="button" id="bClose">Cerrar</button>
+    </div>
+  </form>
+</div>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const video = $("video"), still = $("still"), fx = $("fx"), cardsEl = $("cards"), stage = $("stage");
+const ctx = fx.getContext("2d");
+const IN_CLAUDE = !!(window.claude && window.claude.use);
+const SDK_URL = "https://cdn.jsdelivr.net/npm/@anthropic-ai/sdk@1.21.0/+esm";
+const TF_URL = "https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js";
+const COCO_URL = "https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js";
+const MODELS = { fast: "claude-haiku-5-5", mid: "claude-sonnet-5-5", max: "claude-opus-5-5" };
+const TIERS = { fast: "quick", mid: "default", max: "complex" };
+
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+  set(k, v) { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch (e) {} }
+};
+
+const S = {
+  mode: "idle",            // idle | live | still
+  facing: "environment",
+  stream: null,
+  detector: null, detectorState: "off",   // off | loading | ready | failed
+  sample: null,            // función de Claude dentro de claude.ai
+  apiKey: store.get("visor.key") || "",
+  speed: store.get("visor.speed") || "",
+  client: null, Anthropic: null,
+  aiOn: true, aiBusy: false, aiPauseUntil: 0, calls: 0,
+  tracks: [], nextN: 1, reads: [], fps: 0, wasLive: false
+};
+
+/* ---------- Texto y utilidades ---------- */
+const ES = { person:"persona", bicycle:"bicicleta", car:"automóvil", motorcycle:"motocicleta", airplane:"avión", bus:"autobús",
+  train:"tren", truck:"camión", boat:"barco", "traffic light":"semáforo", "fire hydrant":"hidrante", "stop sign":"señal de alto",
+  bench:"banca", bird:"ave", cat:"gato", dog:"perro", horse:"caballo", sheep:"oveja", cow:"vaca", backpack:"mochila",
+  umbrella:"paraguas", handbag:"bolso", tie:"corbata", suitcase:"maleta", bottle:"botella", "wine glass":"copa", cup:"taza",
+  fork:"tenedor", knife:"cuchillo", spoon:"cuchara", bowl:"tazón", banana:"plátano", apple:"manzana", sandwich:"sándwich",
+  orange:"naranja", pizza:"pizza", chair:"silla", couch:"sofá", "potted plant":"planta", bed:"cama", "dining table":"mesa",
+  toilet:"inodoro", tv:"pantalla", laptop:"portátil", mouse:"ratón", remote:"control remoto", keyboard:"teclado",
+  "cell phone":"teléfono", microwave:"microondas", oven:"horno", sink:"lavabo", refrigerator:"refrigerador", book:"libro",
+  clock:"reloj", vase:"jarrón", scissors:"tijeras", "teddy bear":"peluche", "sports ball":"balón", skateboard:"patineta" };
+const VEH = new Set(["bicycle","car","motorcycle","airplane","bus","train","truck","boat"]);
+const ANI = new Set(["bird","cat","dog","horse","sheep","cow","elephant","bear","zebra","giraffe"]);
+const kindOf = c => c === "person" ? "PER" : VEH.has(c) ? "VEH" : ANI.has(c) ? "ANI" : "OBJ";
+const pad = (n, l) => String(n).padStart(l, "0");
+const up = s => String(s == null ? "" : s).toUpperCase();
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const area = t => t.box[2] * t.box[3];
+
+let toastTimer = 0;
+function toast(msg, ms) {
+  const el = $("toast");
+  el.textContent = msg; el.style.display = "block";
+  clearTimeout(toastTimer);
+  if (ms !== 0) toastTimer = setTimeout(() => { el.style.display = "none"; }, ms || 6000);
+}
+function busy(on) { $("busy").style.display = on ? "block" : "none"; }
+
+/* ---------- Motor de IA ---------- */
+function backend() { return S.sample ? "sample" : (S.apiKey && !IN_CLAUDE) ? "api" : null; }
+function speed() { return S.speed || (backend() === "api" ? "max" : "fast"); }
+
+const RULES = "Reglas: describe a las personas solo por ropa, postura o actividad y nunca las identifiques ni infieras rasgos sensibles. " +
+  "Nunca transcribas matrículas: si se ve una, añade el detalle PLACA con valor OCULTA. " +
+  "Incluye siempre un detalle ID con valor ALTA, MEDIA o BAJA según tu certeza. " +
+  "Escribe en español y en MAYÚSCULAS; claves de una palabra (COLOR, CLASE, ESTADO, GEN, MATERIAL, MARCA…) y valores de 24 caracteres como máximo.";
+
+function scanPrompt(w, h) {
+  return "Eres el motor de visión de un visor tipo HUD. La imagen adjunta mide " + w + "x" + h + " píxeles. " +
+    "Localiza hasta 6 de los elementos más prominentes (vehículos, personas, animales, objetos, edificios, plantas, rótulos) y, si el cielo o el entorno es relevante, uno de escena. " +
+    "Para cada uno da: name, la identificación más específica que puedas sostener (marca y modelo de un vehículo, especie, tipo de producto); " +
+    "kind, uno de VEH, PER, ANI, PLA, OBJ, EDI, ESC, TXT; x1,y1,x2,y2, el recuadro en píxeles absolutos de esta imagen con origen arriba a la izquierda; " +
+    "details, de 3 a 5 pares k/v. " + RULES;
+}
+function cropPrompt(cls) {
+  return "Eres el motor de visión de un visor tipo HUD. La imagen es el recorte de un objeto que el detector local clasificó como \"" + cls + "\". " +
+    "Da name, la identificación más específica que puedas sostener (marca y modelo de un vehículo, especie, tipo de producto; para una persona, solo PERSONA), y details, de 3 a 5 pares k/v. " + RULES;
+}
+const DETAILS = { type: "array", items: { type: "object", properties: { k: { type: "string" }, v: { type: "string" } }, required: ["k", "v"], additionalProperties: false } };
+const SCAN_SCHEMA = { type: "object", additionalProperties: false, required: ["objects"], properties: { objects: { type: "array", items: {
+  type: "object", additionalProperties: false, required: ["name", "kind", "x1", "y1", "x2", "y2", "details"],
+  properties: { name: { type: "string" }, kind: { type: "string", enum: ["VEH", "PER", "ANI", "PLA", "OBJ", "EDI", "ESC", "TXT"] },
+    x1: { type: "integer" }, y1: { type: "integer" }, x2: { type: "integer" }, y2: { type: "integer" }, details: DETAILS } } } } };
+const CROP_SCHEMA = { type: "object", additionalProperties: false, required: ["name", "details"], properties: { name: { type: "string" }, details: DETAILS } };
+const SCAN_HINT = '\n\nResponde solo con JSON: {"objects":[{"name":"HYUNDAI ELANTRA","kind":"VEH","x1":10,"y1":200,"x2":480,"y2":420,"details":[{"k":"COLOR","v":"GRIS"}]}]}';
+
+function blobToB64(blob) {
+  return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1]); r.onerror = rej; r.readAsDataURL(blob); });
+}
+async function getClient() {
+  if (!S.Anthropic) S.Anthropic = (await import(SDK_URL)).default;
+  if (!S.client) S.client = new S.Anthropic({ apiKey: S.apiKey, dangerouslyAllowBrowser: true, maxRetries: 1 });
+  return S.client;
+}
+class AiError extends Error { constructor(kind, msg) { super(msg); this.kind = kind; } }
+
+async function askJSON(prompt, blob, schema, hint) {
+  const be = backend();
+  if (!be) throw new AiError("none", IN_CLAUDE ? "La IA de Claude no está disponible en esta vista." : "Falta la clave de la API. Ábrela en Ajustes.");
+  S.calls++; paintStatus();
+  if (be === "sample") {
+    try {
+      return await S.sample.json(prompt + (hint || ""), { images: [blob], modelTier: TIERS[speed()], cache: false });
+    } catch (e) {
+      const c = e && e.code;
+      if (c === "not_granted" || c === "sampling_disabled" || c === "not_declared" || c === "capability_disabled" || c === "images_unavailable") { S.sample = null; throw new AiError("off", "Claude no tiene permiso para analizar imágenes en esta página."); }
+      if (c === "rate_limited") throw new AiError("rate", e.reason === "usage_limit" ? "Llegaste a tu límite de uso de Claude. Prueba más tarde." : "Demasiadas consultas seguidas. Espera un momento.");
+      if (c === "refused") throw new AiError("refused", "Claude no quiso analizar esta imagen.");
+      if (c === "image_rejected") throw new AiError("img", "La imagen no se pudo leer. Toma otra foto.");
+      if (c === "session_expired") throw new AiError("off", "Tu sesión de Claude caducó. Vuelve a entrar.");
+      throw new AiError("err", "La consulta a Claude falló. Inténtalo otra vez.");
+    }
+  }
+  let client;
+  try { client = await getClient(); }
+  catch (e) { throw new AiError("err", "No se pudo cargar el cliente de Claude. Revisa tu conexión."); }
+  const A = S.Anthropic, model = MODELS[speed()];
+  const params = {
+    model, max_tokens: 8000,
+    output_config: { effort: "low", format: { type: "json_schema", schema } },
+    messages: [{ role: "user", content: [
+      { type: "image", source: { type: "base64", media_type: "image/jpeg", data: await blobToB64(blob) } },
+      { type: "text", text: prompt }
+    ] }]
+  };
+  let res;
+  try {
+    // Opus y Sonnet pueden declinar una petición: el respaldo del servidor la reintenta en otro modelo.
+    res = model === MODELS.fast
+      ? await client.messages.create(params)
+      : await client.beta.messages.create({ ...params, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" });
+  } catch (e) {
+    if (e instanceof A.AuthenticationError || e instanceof A.PermissionDeniedError) throw new AiError("auth", "La clave de la API no es válida. Corrígela en Ajustes.");
+    if (e instanceof A.RateLimitError) throw new AiError("rate", "La API pidió bajar el ritmo. La IA se pausa 20 s.");
+    if (e instanceof A.APIConnectionError) throw new AiError("err", "Sin conexión con la API de Claude.");
+    if (e instanceof A.APIError) throw new AiError("err", "La API respondió con un error (" + (e.status || "?") + ").");
+    throw e;
+  }
+  if (res.stop_reason === "refusal") throw new AiError("refused", "Claude no quiso analizar esta imagen.");
+  const block = res.content.find(b => b.type === "text");
+  try { return JSON.parse(block.text); } catch (e) { throw new AiError("err", "La respuesta llegó incompleta. Inténtalo otra vez."); }
+}
+
+function cleanDetails(list) {
+  if (!Array.isArray(list)) return [];
+  return list.filter(d => d && d.k && d.v).slice(0, 6).map(d => [up(d.k).slice(0, 12), up(d.v).slice(0, 28)]);
+}
+
+/* ---------- Cámara ---------- */
+function srcDims() {
+  if (S.mode === "live" && video.videoWidth) return { w: video.videoWidth, h: video.videoHeight };
+  if (S.mode === "still" && still.width) return { w: still.width, h: still.height };
+  return null;
+}
+function show(which) {
+  video.style.display = which === "video" ? "block" : "none";
+  still.style.display = which === "still" ? "block" : "none";
+}
+function stopStream() { if (S.stream) { S.stream.getTracks().forEach(t => t.stop()); S.stream = null; } }
+
+async function startLive() {
+  $("bLive").disabled = true;
+  try {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error("no-media");
+    stopStream();
+    S.stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: S.facing }, width: { ideal: 1280 }, height: { ideal: 720 } } });
+    video.srcObject = S.stream;
+    await video.play();
+  } catch (e) {
+    $("bLive").disabled = false;
+    stopStream();
+    const denied = e && e.name === "NotAllowedError" && !IN_CLAUDE;
+    $("startMsg").textContent = denied
+      ? "El navegador negó el permiso de cámara. Actívalo en los ajustes del sitio y vuelve a intentarlo, o analiza una foto."
+      : "Aquí no se puede abrir la cámara en vivo: las páginas dentro de Claude la tienen bloqueada. Toma una foto y la analizo al instante. Para el modo en vivo, abre esta misma página alojada en una dirección https en Safari.";
+    if (S.mode !== "idle") toast("No se pudo abrir la cámara.");
+    return;
+  }
+  clearTracks();
+  S.mode = "live"; S.wasLive = true;
+  show("video"); $("start").style.display = "none"; $("bLive").disabled = false;
+  $("bScan").disabled = false; $("bScan").textContent = "Escanear"; $("bFlip").disabled = false;
+  paintStatus();
+  loadDetector();
+  detectLoop();
+}
+
+function loadScript(src) {
+  return new Promise((res, rej) => { const s = document.createElement("script"); s.src = src; s.onload = res; s.onerror = () => rej(new Error("script")); document.head.appendChild(s); });
+}
+async function loadDetector() {
+  if (S.detectorState !== "off") return;
+  S.detectorState = "loading"; paintStatus();
+  try {
+    await loadScript(TF_URL);
+    await loadScript(COCO_URL);
+    S.detector = await window.cocoSsd.load({ base: "lite_mobilenet_v2" });
+    S.detectorState = "ready";
+  } catch (e) {
+    S.detectorState = "failed";
+    toast("El detector local no se pudo cargar. Usa Escanear para analizar la imagen con Claude.");
+  }
+  paintStatus();
+}
+
+let loopRun = 0;
+async function detectLoop() {
+  const my = ++loopRun;
+  let last = performance.now();
+  while (S.mode === "live" && my === loopRun) {
+    if (S.detector && video.readyState >= 2 && !document.hidden) {
+      let preds = [];
+      try { preds = await S.detector.detect(video, 12, 0.45); } catch (e) {}
+      if (S.mode !== "live" || my !== loopRun) break;
+      updateTracks(preds);
+      const now = performance.now();
+      S.fps = S.fps * 0.8 + (1000 / Math.max(1, now - last)) * 0.2; last = now;
+      maybeEnrich();
+      await new Promise(requestAnimationFrame);
+    } else {
+      await sleep(120);
+    }
+  }
+}
+
+/* ---------- Seguimiento ---------- */
+function iou(a, b) {
+  const x1 = Math.max(a[0], b[0]), y1 = Math.max(a[1], b[1]);
+  const x2 = Math.min(a[0] + a[2], b[0] + b[2]), y2 = Math.min(a[1] + a[3], b[1] + b[3]);
+  const i = Math.max(0, x2 - x1) * Math.max(0, y2 - y1);
+  return i / (a[2] * a[3] + b[2] * b[3] - i || 1);
+}
+function removeTrack(t) { if (t.card) t.card.remove(); }
+function clearTracks() { S.tracks.forEach(removeTrack); S.tracks = []; }
+
+function updateTracks(preds) {
+  const now = performance.now();
+  const free = new Set(S.tracks);
+  for (const p of preds) {
+    let best = null, bi = 0.3;
+    for (const t of free) { if (t.cls !== p.class) continue; const v = iou(t.box, p.bbox); if (v > bi) { bi = v; best = t; } }
+    if (best) {
+      free.delete(best);
+      for (let i = 0; i < 4; i++) best.box[i] += (p.bbox[i] - best.box[i]) * 0.55;
+      best.score = best.score * 0.7 + p.score * 0.3; best.last = now; best.hits++;
+    } else {
+      S.tracks.push({ n: S.nextN++, cls: p.class, kind: kindOf(p.class), name: up(ES[p.class] || p.class), box: p.bbox.slice(),
+        score: p.score, first: now, last: now, hits: 1, state: "local", details: [], dirty: true });
+    }
+  }
+  S.tracks = S.tracks.filter(t => { if (now - t.last > 900) { removeTrack(t); return false; } return true; });
+}
+
+/* ---------- Enriquecimiento con Claude (modo en vivo, clave propia) ---------- */
+function grab(source, sw, sh, box, maxEdge, padK) {
+  let [x, y, w, h] = box;
+  const px = w * padK, py = h * padK;
+  x = clamp(x - px, 0, sw); y = clamp(y - py, 0, sh);
+  w = Math.min(sw - x, w + 2 * px); h = Math.min(sh - y, h + 2 * py);
+  const k = Math.min(1, maxEdge / Math.max(w, h));
+  const c = document.createElement("canvas");
+  c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
+  c.getContext("2d").drawImage(source, x, y, w, h, 0, 0, c.width, c.height);
+  return c;
+}
+const toBlob = c => new Promise(r => c.toBlob(r, "image/jpeg", 0.82));
+
+function maybeEnrich() {
+  if (!S.aiOn || S.aiBusy || backend() !== "api") return;   // dentro de Claude la IA solo corre al pulsar
+  const now = performance.now();
+  if (now < S.aiPauseUntil) return;
+  const d = srcDims(); if (!d) return;
+  const min = d.w * d.h * 0.012;
+  const t = S.tracks.filter(t => t.state === "local" && t.hits >= 4 && now - t.first > 450 && area(t) > min).sort((a, b) => area(b) - area(a))[0];
+  if (t) enrich(t, d);
+}
+async function enrich(t, d) {
+  S.aiBusy = true; t.state = "pending"; t.dirty = true;
+  const crop = grab(video, d.w, d.h, t.box, 448, 0.1);
+  try {
+    const out = await askJSON(cropPrompt(ES[t.cls] || t.cls), await toBlob(crop), CROP_SCHEMA);
+    t.name = up(out.name || t.name).slice(0, 40); t.details = cleanDetails(out.details); t.state = "done";
+    addRead(t, crop);
+  } catch (e) {
+    t.state = "fail";
+    if (e.kind === "auth" || e.kind === "none" || e.kind === "off") { setAI(false); toast(e.message); }
+    else if (e.kind === "rate") { S.aiPauseUntil = performance.now() + 20000; t.state = "local"; toast(e.message); }
+  }
+  t.dirty = true; S.aiBusy = false; S.aiPauseUntil = Math.max(S.aiPauseUntil, performance.now() + 350);
+  paintStatus();
+}
+
+/* ---------- Escaneo de imagen fija ---------- */
+function drawStill(source, sw, sh) {
+  const k = Math.min(1, 1024 / Math.max(sw, sh));
+  still.width = Math.round(sw * k); still.height = Math.round(sh * k);
+  still.getContext("2d").drawImage(source, 0, 0, still.width, still.height);
+}
+async function scanStill() {
+  clearTracks();
+  S.mode = "still"; loopRun++;
+  show("still"); $("start").style.display = "none";
+  $("bScan").disabled = false; $("bScan").textContent = S.wasLive ? "Reanudar en vivo" : "Analizar otra vez";
+  paintStatus();
+  if (!S.aiOn) { toast("La IA está apagada. Actívala con el botón IA para analizar la foto."); return; }
+  busy(true); $("bScan").disabled = true;
+  try {
+    const out = await askJSON(scanPrompt(still.width, still.height), await toBlob(still), SCAN_SCHEMA, SCAN_HINT);
+    const list = out && Array.isArray(out.objects) ? out.objects.slice(0, 8) : [];
+    if (S.mode !== "still") return;
+    const now = performance.now();
+    for (const o of list) {
+      const x1 = clamp(Math.min(o.x1, o.x2) || 0, 0, still.width), y1 = clamp(Math.min(o.y1, o.y2) || 0, 0, still.height);
+      const x2 = clamp(Math.max(o.x1, o.x2) || 0, 0, still.width), y2 = clamp(Math.max(o.y1, o.y2) || 0, 0, still.height);
+      if (x2 - x1 < 4 || y2 - y1 < 4) continue;
+      const t = { n: S.nextN++, cls: "", kind: /^[A-Z]{3}$/.test(o.kind) ? o.kind : "OBJ", name: up(o.name || "OBJETO").slice(0, 40),
+        box: [x1, y1, x2 - x1, y2 - y1], score: null, first: now, last: now, hits: 9, state: "done", fixed: true, details: cleanDetails(o.details), dirty: true };
+      S.tracks.push(t);
+      addRead(t, grab(still, still.width, still.height, t.box, 240, 0.05));
+    }
+    if (!S.tracks.length) toast("No se reconoció nada claro en esta imagen. Acércate o mejora la luz.");
+  } catch (e) {
+    toast(e instanceof AiError ? e.message : "El análisis falló. Inténtalo otra vez.");
+  } finally {
+    busy(false); $("bScan").disabled = false; paintStatus();
+  }
+}
+
+/* ---------- Lecturas recientes ---------- */
+function addRead(t, crop) {
+  const th = document.createElement("canvas"); th.width = 208; th.height = 108;
+  const k = Math.max(208 / crop.width, 108 / crop.height), w = crop.width * k, h = crop.height * k;
+  th.getContext("2d").drawImage(crop, (208 - w) / 2, (108 - h) / 2, w, h);
+  const d = new Date();
+  S.reads.unshift({ img: th.toDataURL("image/jpeg", 0.7), name: t.name, sub: t.details.slice(0, 2).map(r => r[1]).join(" // "),
+    at: pad(d.getHours(), 2) + ":" + pad(d.getMinutes(), 2) + ":" + pad(d.getSeconds(), 2) + " // " + t.kind + " " + pad(t.n, 3) });
+  S.reads.length = Math.min(S.reads.length, 12);
+  paintReads();
+}
+function paintReads() {
+  const box = $("reads"); box.textContent = "";
+  $("rCount").textContent = pad(S.reads.length, 2);
+  const items = S.reads.length ? S.reads : [null, null];
+  for (const r of items) {
+    const el = document.createElement("div"); el.className = "read";
+    if (r) {
+      const im = document.createElement("img"); im.src = r.img; im.alt = "";
+      const b = document.createElement("b"); b.textContent = r.name;
+      const s1 = document.createElement("span"); s1.textContent = r.sub || "—";
+      const s2 = document.createElement("span"); s2.textContent = r.at;
+      el.append(im, b, s1, s2);
+    } else {
+      const ph = document.createElement("div"); ph.className = "ph"; ph.textContent = "En espera";
+      el.append(ph);
+    }
+    box.append(el);
+  }
+}
+
+/* ---------- Dibujo ---------- */
+function paintCard(t, isPrimary) {
+  if (!t.card) { t.card = document.createElement("div"); t.card.className = "card"; cardsEl.append(t.card); t.dirty = true; }
+  const cls = "card" + (t.kind === "ESC" ? " scene" : isPrimary ? " primary" : "");
+  if (t.card.className !== cls) t.card.className = cls;
+  if (!t.dirty) return;
+  t.dirty = false; t.card.textContent = "";
+  const h = document.createElement("h2"); h.textContent = t.kind + " " + pad(t.n, 3) + " // " + t.name;
+  const dl = document.createElement("dl");
+  const rows = t.details.length ? t.details.slice() : [["CLASE", up(ES[t.cls] || t.cls)]];
+  if (t.score != null && !t.details.length) rows.push(["CONF", t.score.toFixed(2)]);
+  for (const [k, v] of rows) { const dt = document.createElement("dt"); dt.textContent = k; const dd = document.createElement("dd"); dd.textContent = v; dl.append(dt, dd); }
+  t.card.append(h, dl);
+  if (t.state === "pending") { const w = document.createElement("div"); w.className = "wait"; w.textContent = "Identificando…"; t.card.append(w); }
+}
+function brackets(x, y, w, h, color) {
+  const l = Math.max(8, Math.min(w, h) * 0.16);
+  ctx.strokeStyle = color; ctx.lineWidth = 1.5; ctx.beginPath();
+  ctx.moveTo(x, y + l); ctx.lineTo(x, y); ctx.lineTo(x + l, y);
+  ctx.moveTo(x + w - l, y); ctx.lineTo(x + w, y); ctx.lineTo(x + w, y + l);
+  ctx.moveTo(x + w, y + h - l); ctx.lineTo(x + w, y + h); ctx.lineTo(x + w - l, y + h);
+  ctx.moveTo(x + l, y + h); ctx.lineTo(x, y + h); ctx.lineTo(x, y + h - l);
+  ctx.stroke();
+}
+const hit = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+
+let primary = null;
+function render() {
+  requestAnimationFrame(render);
+  const W = stage.clientWidth, H = stage.clientHeight, dpr = Math.min(2, window.devicePixelRatio || 1);
+  if (fx.width !== Math.round(W * dpr) || fx.height !== Math.round(H * dpr)) { fx.width = Math.round(W * dpr); fx.height = Math.round(H * dpr); }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
+  const d = srcDims();
+  if (!d) { primary = null; return; }
+  const sc = Math.max(W / d.w, H / d.h), ox = (W - d.w * sc) / 2, oy = (H - d.h * sc) / 2;
+  const vis = S.tracks.filter(t => t.hits >= 2).sort((a, b) => area(b) - area(a));
+  primary = vis.find(t => t.kind !== "ESC") || vis[0] || null;
+  const placed = [];
+  vis.forEach((t, i) => {
+    const x = ox + t.box[0] * sc, y = oy + t.box[1] * sc, w = t.box[2] * sc, h = t.box[3] * sc;
+    const color = t.kind === "ESC" ? "#86bdea" : t === primary ? "#ff4b3e" : "#e9ecee";
+    brackets(x, y, w, h, color);
+    const cx = x + w / 2, cy = y + h / 2;
+    ctx.strokeStyle = "#ff4b3e"; ctx.lineWidth = 1.5; ctx.beginPath();
+    ctx.moveTo(cx - 6, cy); ctx.lineTo(cx + 6, cy); ctx.moveTo(cx, cy - 6); ctx.lineTo(cx, cy + 6); ctx.stroke();
+    if (i >= 5) { if (t.card) t.card.style.display = "none"; return; }
+    paintCard(t, t === primary);
+    t.card.style.display = "block";
+    const cw = t.card.offsetWidth, ch = t.card.offsetHeight;
+    const r = { x: clamp(x, 6, Math.max(6, W - cw - 6)), y: y - ch - 12, w: cw, h: ch };
+    if (r.y < 6) r.y = y + h + 12;
+    if (r.y + ch > H - 6) r.y = clamp(y + 8, 6, Math.max(6, H - ch - 6));
+    for (let pass = 0; pass < 3; pass++) for (const p of placed) if (hit(r, p)) r.y = p.y + p.h + 6;
+    r.y = clamp(r.y, 6, Math.max(6, H - ch - 6));
+    placed.push(r);
+    t.card.style.transform = "translate(" + Math.round(r.x) + "px," + Math.round(r.y) + "px)";
+    const ay = r.y + ch <= y ? r.y + ch : r.y >= y + h ? r.y : null;
+    if (ay != null) {
+      const by = ay < y ? y : y + h;
+      ctx.strokeStyle = color; ctx.lineWidth = 1; ctx.beginPath();
+      ctx.moveTo(r.x + 10, ay); ctx.lineTo(clamp(r.x + 10, x, x + w), by); ctx.stroke();
+    }
+  });
+}
+
+/* ---------- Telemetría ---------- */
+function paintStatus() {
+  const d = srcDims(), be = backend();
+  $("srcLine").textContent = S.mode === "live" ? "Fuente // cámara " + (S.facing === "user" ? "frontal" : "trasera") + (d ? " // " + d.w + "×" + d.h : "")
+    : S.mode === "still" ? "Fuente // foto fija" + (d ? " // " + d.w + "×" + d.h : "") : "Fuente // sin señal";
+  const det = { off: "", loading: "detector cargando", ready: "detector local", failed: "sin detector local" }[S.detectorState];
+  const ai = !S.aiOn ? "IA apagada" : be === "sample" ? "Claude (tu cuenta)" : be === "api" ? MODELS[speed()] : "IA sin configurar";
+  $("engLine").textContent = "Motor // " + [S.mode === "live" ? det : "", ai].filter(Boolean).join(" + ");
+  $("rec").classList.toggle("on", S.mode === "live");
+  $("recTxt").textContent = S.mode === "live" ? "Rec // en vivo" : S.mode === "still" ? "Foto fija" : "En espera";
+  $("stR").textContent = "IA // " + S.calls + (S.calls === 1 ? " consulta" : " consultas");
+  $("flag").textContent = S.aiBusy || $("busy").style.display === "block" ? "ID en curso" : (!be && S.aiOn && S.mode !== "idle" ? "IA sin configurar" : "");
+}
+function tick() {
+  const n = new Date();
+  $("date").textContent = n.getFullYear() + "-" + pad(n.getMonth() + 1, 2) + "-" + pad(n.getDate(), 2);
+  $("clock").textContent = pad(n.getHours(), 2) + ":" + pad(n.getMinutes(), 2) + ":" + pad(n.getSeconds(), 2) + "." + Math.floor(n.getMilliseconds() / 100);
+  const vis = S.tracks.filter(t => t.hits >= 2);
+  $("cObj").textContent = pad(vis.length, 2);
+  $("cVeh").textContent = pad(vis.filter(t => t.kind === "VEH").length, 2);
+  $("cPer").textContent = pad(vis.filter(t => t.kind === "PER").length, 2);
+  $("cId").textContent = pad(vis.filter(t => t.state === "done").length, 2);
+  $("stL").textContent = S.mode === "live" ? (S.detectorState === "ready" ? "Detección // " + S.fps.toFixed(0) + " fps // " + vis.length + " en cuadro" : "Detección // " + (S.detectorState === "loading" ? "cargando modelo" : "solo por escaneo"))
+    : S.mode === "still" ? "Foto fija // " + vis.length + " elementos" : "Detección // inactiva";
+  const p = primary;
+  if (p) {
+    $("pName").textContent = p.name;
+    $("pState").textContent = p.state === "done" ? "Confirmado" : p.state === "pending" ? "ID en curso" : "Detección local";
+    const conf = p.score != null ? p.score : ({ ALTA: 0.92, MEDIA: 0.6, BAJA: 0.3 }[(p.details.find(r => r[0] === "ID") || [])[1]] || 0.75);
+    $("pBar").style.width = Math.round(conf * 100) + "%";
+    $("pConf").textContent = "Conf " + conf.toFixed(2);
+    $("pInfo").textContent = p.details.length ? p.details.filter(r => r[0] !== "ID").slice(0, 2).map(r => r[0] + " " + r[1]).join(" // ") : p.kind + " " + pad(p.n, 3) + " // en seguimiento";
+  } else {
+    $("pName").textContent = "—"; $("pState").textContent = "Sin lectura"; $("pBar").style.width = "0"; $("pConf").textContent = "Conf —";
+    $("pInfo").textContent = S.mode === "idle" ? "Apunta a un objeto para fijarlo." : "Buscando objetivo…";
+  }
+  paintStatus();
+}
+
+/* ---------- Mandos ---------- */
+function setAI(on) {
+  S.aiOn = on; $("bAI").textContent = on ? "IA sí" : "IA no";
+  $("bAI").classList.toggle("active", on); $("bAI").setAttribute("aria-pressed", String(on)); paintStatus();
+}
+$("bLive").onclick = startLive;
+$("bAI").onclick = () => setAI(!S.aiOn);
+$("bFlip").onclick = () => { if (S.mode !== "live") return; S.facing = S.facing === "user" ? "environment" : "user"; startLive(); };
+$("bScan").onclick = () => {
+  if (S.mode === "live") {
+    const d = srcDims(); if (!d) return;
+    if (!backend()) { toast(IN_CLAUDE ? "La IA de Claude no está disponible en esta vista." : "Para escanear con Claude añade tu clave de la API en Ajustes."); return; }
+    drawStill(video, d.w, d.h); scanStill();
+  } else if (S.mode === "still") {
+    if (S.wasLive && S.stream) { clearTracks(); S.mode = "live"; show("video"); $("bScan").textContent = "Escanear"; detectLoop(); }
+    else scanStill();
+  }
+};
+$("shot").onchange = async e => {
+  const f = e.target.files && e.target.files[0]; e.target.value = "";
+  if (!f) return;
+  try {
+    const url = URL.createObjectURL(f), im = new Image();
+    await new Promise((res, rej) => { im.onload = res; im.onerror = rej; im.src = url; });
+    drawStill(im, im.naturalWidth, im.naturalHeight); URL.revokeObjectURL(url);
+  } catch (err) { toast("No se pudo abrir esa imagen. Toma otra foto."); return; }
+  if (S.stream) { stopStream(); S.wasLive = false; $("bFlip").disabled = true; }
+  scanStill();
+};
+$("bSet").onclick = () => {
+  $("key").value = S.apiKey; $("speed").value = speed();
+  $("keyWrap").hidden = IN_CLAUDE;
+  $("setNote").textContent = IN_CLAUDE
+    ? "Dentro de Claude el análisis usa tu propia cuenta: no hace falta clave. Cada foto analizada cuenta en tu uso."
+    : "Los recuadros en vivo se calculan en el teléfono. Con una clave de la API, Claude añade los detalles de cada objeto. La clave se guarda solo en este navegador y viaja directa a api.anthropic.com; usa una clave con límite de gasto.";
+  $("sheet").classList.add("open");
+};
+$("bClose").onclick = () => $("sheet").classList.remove("open");
+$("sheet").onclick = e => { if (e.target === $("sheet")) $("sheet").classList.remove("open"); };
+$("setForm").onsubmit = e => {
+  e.preventDefault();
+  const k = $("key").value.trim();
+  if (k !== S.apiKey) { S.apiKey = k; S.client = null; store.set("visor.key", k); S.tracks.forEach(t => { if (t.state === "fail") t.state = "local"; }); }
+  S.speed = $("speed").value; store.set("visor.speed", S.speed);
+  if (k && !S.aiOn) setAI(true);
+  $("sheet").classList.remove("open"); paintStatus();
+};
+document.addEventListener("visibilitychange", () => { if (!document.hidden && S.mode === "live" && video.paused) video.play().catch(() => {}); });
+
+/* ---------- Arranque ---------- */
+$("unit").textContent = pad(1000 + Math.floor(Math.random() * 9000), 4);
+paintReads(); tick(); setInterval(tick, 100); requestAnimationFrame(render);
+if (IN_CLAUDE) {
+  window.claude.use("sample").then(async s => {
+    if (!s) return;
+    const lim = await s.limits().catch(() => null);
+    if (lim && lim.images) { S.sample = s; paintStatus(); }
+  }).catch(() => {});
+}
+</script>
+</body>
+</html>
