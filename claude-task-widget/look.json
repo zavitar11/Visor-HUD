@@ -1,0 +1,15 @@
+{
+  "level": 4,
+  "use": "personal",
+  "core": "percent done of the task Claude is working on now, with the task's name; when Claude is idle, a little mascot on standby doing random things",
+  "asked": "a little mascot there on standby, animated, doing random things",
+  "theme": false,
+  "build": "digest",
+  "things": ["progress bar", "terminal cursor", "desk lamp", "coffee mug", "sleeping pet", "checklist"],
+  "ideas": [
+    {"name": "Blob at desk", "body": "round coral blob creature with two eyes on deep navy; when working its body fills from the bottom like a level", "holds": "body fill shows percent, big number beside it", "detail": "no arms, no scene, props are 1 flat shape", "own": false, "ground": "#141B34 #222C52 #FF8A5C #FFE3D6 #0D1226", "type": "rounded", "rows": "task step with a small check or ring", "fit": 5},
+    {"name": "Cursor critter", "body": "square mint pixel critter on charcoal with a blinking-cursor tail; a segmented bar of blocks under it", "holds": "lit blocks show percent", "detail": "no text terminal, no window chrome", "own": false, "ground": "#16201C #23322C #6FE3B0 #E6FFF4 #0E1512", "type": "default", "rows": "step name with block mark", "fit": 4},
+    {"name": "Lamp buddy", "body": "yellow lamp-shaped buddy on warm violet; its light cone widens with progress", "holds": "cone width shows percent", "detail": "no desk, no cable", "own": false, "ground": "#2B1F4D #3B2C66 #FFD24A #FFF6D6 #1B1333", "type": "rounded", "rows": "step name with dot", "fit": 3},
+    {"name": "Calm percent", "body": "white card, ink number, one blue bar and a small blue icon", "holds": "bar shows percent, number leads", "detail": "no creature drawing, icon only", "own": false, "ground": "#FFFFFF #F0F2F6 #2F6BFF #10131A #15181F", "type": "default", "rows": "step name with gray meta", "fit": 4, "calm": true}
+  ]
+}

@@ -1,0 +1,22 @@
+{"skill": "c088a724.6aa420c5", "harness": "1.1", 
+  "name": "Tareas y mascota",
+  "prompt": "Quiero un widget para mi home screen con el porcentaje de las tareas que esté haciendo Claude en el momento, cuando no esté haciendo nada quiero que sea la mascotita que esté ahí en standby animada haciendo cosas random",
+  "look": {
+    "level": 4,
+    "style": "Cursor critter",
+    "idea": "How far Claude's task is, or the idle mascot",
+    "hero": "The percent, or a pink pixel critter",
+    "archetype": "level",
+    "palette": "deep purple, white ink, pink",
+    "type": "default"
+  },
+  "hosts": [],
+  "location": false,
+  "settings": [],
+  "connector": null,
+  "feed": true,
+  "updates": [
+    {"kind": "chat", "origin": "asked", "words": "el porcentaje de las tareas que esté haciendo Claude en el momento"},
+    {"kind": "clock", "origin": "asked", "words": "animada haciendo cosas random", "every": 10}
+  ]
+}
